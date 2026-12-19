@@ -1,0 +1,751 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>CNC Test Hangar</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #03060a;
+      font-family: 'JetBrains Mono', monospace;
+      color: #9cb3c9;
+    }
+    #canvas-container {
+      width: 100%;
+      height: 100%;
+      position: absolute;
+      top: 0;
+      left: 0;
+      z-index: 1;
+    }
+    .hud {
+      position: absolute;
+      z-index: 10;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      inset: 0;
+      padding: 20px;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+    }
+    .title-group h1 {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: #d8e8f8;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      background: #4ade80;
+      border-radius: 50%;
+      box-shadow: 0 0 10px #4ade80;
+      animation: pulse 2.4s infinite ease-in-out;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 0.4; transform: scale(0.9); }
+      50% { opacity: 1; transform: scale(1.1); }
+    }
+    .sub-meta {
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      color: #526b82;
+      margin-top: 4px;
+    }
+    .controls {
+      pointer-events: auto;
+      display: flex;
+      gap: 8px;
+      background: rgba(6, 11, 18, 0.75);
+      backdrop-filter: blur(8px);
+      border: 1px solid #1a2a3a;
+      border-radius: 8px;
+      padding: 4px;
+    }
+    .btn {
+      min-width: 44px;
+      min-height: 44px;
+      background: transparent;
+      border: 1px solid transparent;
+      color: #8da4be;
+      border-radius: 6px;
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      padding: 0 14px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.2s ease;
+    }
+    .btn:hover {
+      background: rgba(30, 50, 72, 0.4);
+      color: #e2f1ff;
+      border-color: #2b4560;
+    }
+    .btn.active {
+      background: #172c42;
+      color: #64b5f6;
+      border-color: #3b6b99;
+      box-shadow: 0 0 12px rgba(100, 181, 246, 0.25);
+    }
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      font-size: 11px;
+      color: #435b70;
+    }
+    .telemetry {
+      background: rgba(5, 10, 16, 0.6);
+      padding: 8px 12px;
+      border-radius: 6px;
+      border: 1px solid #132230;
+      line-height: 1.6;
+    }
+    .telemetry span {
+      color: #8faec9;
+    }
+    .crosshair {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 28px;
+      height: 28px;
+      pointer-events: none;
+      opacity: 0.25;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .crosshair::before, .crosshair::after {
+      content: '';
+      position: absolute;
+      background: #90b8db;
+    }
+    .crosshair::before { width: 100%; height: 1px; }
+    .crosshair::after { height: 100%; width: 1px; }
+  </style>
+</head>
+<body>
+  <div id="canvas-container"></div>
+  <div class="crosshair"></div>
+  <div class="hud">
+    <div class="header">
+      <div class="title-group">
+        <h1><span class="status-dot"></span>BAY 07 // RIGID ARCH HANGAR</h1>
+        <div class="sub-meta">MILL-SPEC CURVED RIBS / OVERHEAD HIGH-BAY / ROTARY TURNTABLE</div>
+      </div>
+      <div class="controls">
+        <button class="btn active" id="btn-anim">AUTO CAM</button>
+        <button class="btn" id="btn-stage">LIGHT BOOST</button>
+        <button class="btn" id="btn-reset">RESET VIEW</button>
+      </div>
+    </div>
+    <div class="footer">
+      <div class="telemetry">
+        RADIAL RIBS: <span>18 STRUCTURAL TRUSSES</span><br>
+        CHUCK: <span>Ø3200mm SLOTTED ROTARY PLATTER</span><br>
+        LUMINAIRE: <span>4000K INDUSTRIAL DOWNLIGHT CONE</span>
+      </div>
+      <div class="telemetry" style="text-align: right;">
+        DRAG: <span>ORBIT VIEW</span><br>
+        WHEEL / PINCH: <span>ZOOM / ELEVATION</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+  <script>
+    // --- Canvas & Core Setup ---
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x020509);
+    scene.fog = new THREE.FogExp2(0x040810, 0.024);
+
+    const camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.1, 100);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    container.appendChild(renderer.domElement);
+
+    // --- Procedural Textures (Brushed Metal & Concrete Floor) ---
+    function createBrushedTexture(size = 512, streaks = 800) {
+      const c = document.createElement('canvas');
+      c.width = size;
+      c.height = size;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#666';
+      ctx.fillRect(0, 0, size, size);
+      for (let i = 0; i < streaks; i++) {
+        const y = Math.random() * size;
+        const h = Math.random() * 2 + 1;
+        const val = Math.floor(100 + Math.random() * 80);
+        ctx.fillStyle = `rgb(${val},${val},${val})`;
+        ctx.fillRect(0, y, size, h);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      return tex;
+    }
+
+    function createMilledFloorTexture() {
+      const c = document.createElement('canvas');
+      c.width = 1024;
+      c.height = 1024;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#101720';
+      ctx.fillRect(0, 0, 1024, 1024);
+
+      // Floor slab joint grid
+      ctx.strokeStyle = '#080d14';
+      ctx.lineWidth = 4;
+      const step = 128;
+      for (let x = 0; x <= 1024; x += step) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0); ctx.lineTo(x, 1024);
+        ctx.stroke();
+      }
+      for (let y = 0; y <= 1024; y += step) {
+        ctx.beginPath();
+        ctx.moveTo(0, y); ctx.lineTo(1024, y);
+        ctx.stroke();
+      }
+
+      // Micro speckling / machining noise
+      for (let i = 0; i < 40000; i++) {
+        const x = Math.random() * 1024;
+        const y = Math.random() * 1024;
+        const val = 15 + Math.random() * 25;
+        ctx.fillStyle = `rgba(${val},${val + 4},${val + 10}, 0.5)`;
+        ctx.fillRect(x, y, 1.5, 1.5);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(6, 6);
+      return tex;
+    }
+
+    const brushedTex = createBrushedTexture();
+    brushedTex.repeat.set(1, 4);
+    const floorTex = createMilledFloorTexture();
+
+    // --- Master Materials ---
+    const steelMat = new THREE.MeshStandardMaterial({
+      color: 0x1d2733,
+      metalness: 0.88,
+      roughness: 0.38,
+      bumpMap: brushedTex,
+      bumpScale: 0.005
+    });
+
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: 0x222c38,
+      map: floorTex,
+      metalness: 0.25,
+      roughness: 0.62
+    });
+
+    const darkTrimMat = new THREE.MeshStandardMaterial({
+      color: 0x0c1219,
+      metalness: 0.7,
+      roughness: 0.5
+    });
+
+    const fixtureGlowMat = new THREE.MeshBasicMaterial({
+      color: 0xd6e8ff
+    });
+
+    const platterMat = new THREE.MeshStandardMaterial({
+      color: 0x566d82,
+      metalness: 0.95,
+      roughness: 0.25,
+      bumpMap: brushedTex,
+      bumpScale: 0.012
+    });
+
+    // --- Environment Generation (Arch Hangar matching reference) ---
+    const hangarGroup = new THREE.Group();
+    scene.add(hangarGroup);
+
+    // Floor Base
+    const floorGeo = new THREE.PlaneGeometry(50, 70);
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    hangarGroup.add(floor);
+
+    // Barrel Vault Structural Arches
+    const archRadius = 14;
+    const hangarLength = 48;
+    const numBays = 22;
+    const archSegments = 40;
+
+    // Structural Rib Beams
+    for (let i = 0; i <= numBays; i++) {
+      const z = -hangarLength / 2 + (i / numBays) * hangarLength;
+      
+      // I-beam arch ring
+      const archPoints = [];
+      for (let j = 0; j <= archSegments; j++) {
+        const theta = (j / archSegments) * Math.PI;
+        const x = Math.cos(theta) * archRadius;
+        const y = Math.sin(theta) * (archRadius * 0.72); // slightly elliptical as in photo
+        archPoints.push(new THREE.Vector3(x, Math.max(0, y), z));
+      }
+      
+      const archCurve = new THREE.CatmullRomCurve3(archPoints);
+      const ribGeo = new THREE.TubeGeometry(archCurve, 32, 0.16, 6, false);
+      const rib = new THREE.Mesh(ribGeo, steelMat);
+      rib.castShadow = true;
+      rib.receiveShadow = true;
+      hangarGroup.add(rib);
+
+      // Support Pilasters / Vertical Base Wall Posts
+      [-archRadius, archRadius].forEach(xPos => {
+        const postGeo = new THREE.BoxGeometry(0.35, 4.5, 0.35);
+        const post = new THREE.Mesh(postGeo, darkTrimMat);
+        post.position.set(xPos, 2.25, z);
+        post.castShadow = true;
+        hangarGroup.add(post);
+      });
+    }
+
+    // Longitudinal Roof Purlins / Stringers
+    const numPurlins = 15;
+    for (let p = 1; p < numPurlins; p++) {
+      const theta = (p / numPurlins) * Math.PI;
+      const x = Math.cos(theta) * archRadius;
+      const y = Math.sin(theta) * (archRadius * 0.72);
+
+      const purlinGeo = new THREE.BoxGeometry(0.12, 0.12, hangarLength);
+      const purlin = new THREE.Mesh(purlinGeo, darkTrimMat);
+      purlin.position.set(x, y, 0);
+      hangarGroup.add(purlin);
+    }
+
+    // Outer Corrugated/Plate Shell
+    const shellGeo = new THREE.CylinderGeometry(
+      archRadius * 1.01,
+      archRadius * 1.01,
+      hangarLength,
+      archSegments,
+      1,
+      true,
+      0,
+      Math.PI
+    );
+    shellGeo.scale(1, 0.72, 1);
+    const shellMat = new THREE.MeshStandardMaterial({
+      color: 0x080f17,
+      roughness: 0.9,
+      metalness: 0.5,
+      side: THREE.BackSide
+    });
+    const shell = new THREE.Mesh(shellGeo, shellMat);
+    shell.rotation.z = Math.PI / 2;
+    shell.rotation.y = Math.PI / 2;
+    hangarGroup.add(shell);
+
+    // End Wall (Dark industrial back bulkhead)
+    const backWallGroup = new THREE.Group();
+    backWallGroup.position.z = -hangarLength / 2;
+
+    const backWallPanelGeo = new THREE.PlaneGeometry(archRadius * 2, archRadius * 0.9);
+    const backWall = new THREE.Mesh(backWallPanelGeo, darkTrimMat);
+    backWall.position.y = (archRadius * 0.9) / 2;
+    backWallGroup.add(backWall);
+
+    // Service Door Frame at back
+    const doorFrameGeo = new THREE.BoxGeometry(3.5, 4.8, 0.2);
+    const doorFrame = new THREE.Mesh(doorFrameGeo, steelMat);
+    doorFrame.position.set(0, 2.4, 0.1);
+    backWallGroup.add(doorFrame);
+
+    hangarGroup.add(backWallGroup);
+
+    // Peripheral Shop Equipment (Stands, Workbenches, Tool Cabinets in shadow)
+    function addShopProp(x, z, rotY) {
+      const propGroup = new THREE.Group();
+      propGroup.position.set(x, 0, z);
+      propGroup.rotation.y = rotY;
+
+      // Heavy CNC Cart / Staging Bench
+      const benchBase = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.2, 0.9), darkTrimMat);
+      benchBase.position.y = 0.6;
+      propGroup.add(benchBase);
+
+      // Light Stand / Tripod silhouette as seen on the left of photo
+      const standPole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 3.2), steelMat);
+      standPole.position.set(0.6, 1.6, 0.3);
+      const standHead = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.3, 0.35), darkTrimMat);
+      standHead.position.set(0.6, 3.1, 0.3);
+      propGroup.add(standPole);
+      propGroup.add(standHead);
+
+      hangarGroup.add(propGroup);
+    }
+
+    addShopProp(-9.5, -4.0, 0.35);
+    addShopProp(-10.2, 3.0, 0.1);
+    addShopProp(9.8, -2.0, -0.4);
+    addShopProp(10.5, 4.5, -0.2);
+
+    // --- Center Stage: CNC Rotary Turntable & Milled Billet ---
+    const centerStage = new THREE.Group();
+    centerStage.position.set(0, 0, 0);
+    scene.add(centerStage);
+
+    // Base sub-plinth
+    const plinthGeo = new THREE.CylinderGeometry(2.2, 2.3, 0.14, 64);
+    const plinth = new THREE.Mesh(plinthGeo, darkTrimMat);
+    plinth.position.y = 0.07;
+    plinth.receiveShadow = true;
+    centerStage.add(plinth);
+
+    // Rotary Precision Platter (machined aluminum with concentric T-slots)
+    const platterGeo = new THREE.CylinderGeometry(1.9, 1.9, 0.22, 64);
+    const platter = new THREE.Mesh(platterGeo, platterMat);
+    platter.position.y = 0.25;
+    platter.castShadow = true;
+    platter.receiveShadow = true;
+    centerStage.add(platter);
+
+    // Beveled Chamfer Ring
+    const bevelRingGeo = new THREE.TorusGeometry(1.88, 0.04, 16, 64);
+    const bevelRing = new THREE.Mesh(bevelRingGeo, platterMat);
+    bevelRing.rotation.x = Math.PI / 2;
+    bevelRing.position.y = 0.35;
+    centerStage.add(bevelRing);
+
+    // Central Machined Specimen: Stepped Precision Collet / Bearing Ring
+    const workpiece = new THREE.Group();
+    workpiece.position.y = 0.36;
+
+    // Outer Flange
+    const ringGeo = new THREE.CylinderGeometry(1.3, 1.3, 0.3, 48);
+    const ringMesh = new THREE.Mesh(ringGeo, platterMat);
+    ringMesh.position.y = 0.15;
+    ringMesh.castShadow = true;
+    workpiece.add(ringMesh);
+
+    // Inner Cutout Bore (dark cavity)
+    const innerBoreGeo = new THREE.CylinderGeometry(0.85, 0.85, 0.32, 48);
+    const innerBoreMat = new THREE.MeshStandardMaterial({ color: 0x070c12, roughness: 0.8 });
+    const innerBore = new THREE.Mesh(innerBoreGeo, innerBoreMat);
+    innerBore.position.y = 0.16;
+    workpiece.add(innerBore);
+
+    // Fixture Clamps / 4-Jaw Bolt Array
+    for (let i = 0; i < 6; i++) {
+      const angle = (i / 6) * Math.PI * 2;
+      const clampGeo = new THREE.BoxGeometry(0.3, 0.18, 0.12);
+      const clamp = new THREE.Mesh(clampGeo, darkTrimMat);
+      clamp.position.set(Math.cos(angle) * 1.5, 0.38, Math.sin(angle) * 1.5);
+      clamp.rotation.y = -angle;
+      centerStage.add(clamp);
+    }
+    centerStage.add(workpiece);
+
+    // --- High-Bay Luminaire (matches overhead hooded lamp in screenshot) ---
+    const lampRig = new THREE.Group();
+    const lampHeight = 8.4;
+    lampRig.position.set(0, lampHeight, 0);
+
+    // Suspension cables
+    [-0.8, 0.8].forEach(x => {
+      const cableGeo = new THREE.CylinderGeometry(0.015, 0.015, 3.2);
+      const cable = new THREE.Mesh(cableGeo, darkTrimMat);
+      cable.position.set(x, 1.6, 0);
+      lampRig.add(cable);
+    });
+
+    // Outer Deep Hood / Shroud (Matte Dark Anodized Shell)
+    const hoodGeo = new THREE.CylinderGeometry(1.4, 2.2, 1.1, 48, 1, true);
+    const hoodMat = new THREE.MeshStandardMaterial({
+      color: 0x090e14,
+      roughness: 0.7,
+      metalness: 0.8,
+      side: THREE.DoubleSide
+    });
+    const hood = new THREE.Mesh(hoodGeo, hoodMat);
+    hood.position.y = 0;
+    lampRig.add(hood);
+
+    // Hood Top Cap
+    const capGeo = new THREE.CylinderGeometry(1.42, 1.42, 0.1, 48);
+    const cap = new THREE.Mesh(capGeo, darkTrimMat);
+    cap.position.y = 0.55;
+    lampRig.add(cap);
+
+    // Emissive Diffuser Panel (Inside bottom of hood)
+    const diffuserGeo = new THREE.CircleGeometry(1.7, 36);
+    const diffuser = new THREE.Mesh(diffuserGeo, fixtureGlowMat);
+    diffuser.rotation.x = Math.PI / 2;
+    diffuser.position.y = -0.2;
+    lampRig.add(diffuser);
+
+    scene.add(lampRig);
+
+    // --- Cinematic Overhead Spot & Volumetric Cone Simulation ---
+    const overheadSpot = new THREE.SpotLight(0xf0f7ff, 1200, 24, Math.PI / 4.8, 0.52, 1.3);
+    overheadSpot.position.set(0, lampHeight - 0.2, 0);
+    overheadSpot.target.position.set(0, 0.2, 0);
+    overheadSpot.castShadow = true;
+    overheadSpot.shadow.mapSize.width = 2048;
+    overheadSpot.shadow.mapSize.height = 2048;
+    overheadSpot.shadow.camera.near = 1.0;
+    overheadSpot.shadow.camera.far = 18;
+    overheadSpot.shadow.bias = -0.0004;
+    scene.add(overheadSpot);
+    scene.add(overheadSpot.target);
+
+    // Secondary Warm/Cool Fill for Industrial Mood
+    const bayAmbient = new THREE.AmbientLight(0x0a1420, 0.65);
+    scene.add(bayAmbient);
+
+    const rimLight = new THREE.DirectionalLight(0x233f5e, 1.2);
+    rimLight.position.set(-12, 10, -10);
+    scene.add(rimLight);
+
+    const floorBounce = new THREE.PointLight(0xa5c9eb, 35, 10, 1.8);
+    floorBounce.position.set(0, 0.4, 0);
+    scene.add(floorBounce);
+
+    // Volumetric Dust/Vapor Light Cone
+    const coneHeight = lampHeight - 0.25;
+    const coneRadiusBottom = Math.tan(Math.PI / 5.2) * coneHeight;
+    const coneGeo = new THREE.ConeGeometry(coneRadiusBottom, coneHeight, 48, 1, true);
+    coneGeo.translate(0, -coneHeight / 2, 0);
+
+    // Gradient volumetric shader-like feel via additive blended transparency
+    const coneMat = new THREE.MeshBasicMaterial({
+      color: 0x8ec3f8,
+      transparent: true,
+      opacity: 0.16,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const lightCone = new THREE.Mesh(coneGeo, coneMat);
+    lightCone.position.set(0, lampHeight - 0.2, 0);
+    scene.add(lightCone);
+
+    // Secondary subtle inner core cone
+    const innerConeMat = new THREE.MeshBasicMaterial({
+      color: 0xd6ebff,
+      transparent: true,
+      opacity: 0.12,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const innerCone = new THREE.Mesh(new THREE.ConeGeometry(coneRadiusBottom * 0.65, coneHeight, 36, 1, true), innerConeMat);
+    innerCone.position.set(0, lampHeight - 0.2, 0);
+    innerCone.translateY(-coneHeight / 2);
+    scene.add(innerCone);
+
+    // Subtle Airborne Machining Mist Particles
+    const particleCount = 280;
+    const pGeo = new THREE.BufferGeometry();
+    const pPos = new Float32Array(particleCount * 3);
+    for (let i = 0; i < particleCount * 3; i += 3) {
+      const rad = Math.random() * coneRadiusBottom * 0.85;
+      const ang = Math.random() * Math.PI * 2;
+      pPos[i] = Math.cos(ang) * rad;
+      pPos[i + 1] = Math.random() * coneHeight;
+      pPos[i + 2] = Math.sin(ang) * rad;
+    }
+    pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+    const pMat = new THREE.PointsMaterial({
+      color: 0xc4e2ff,
+      size: 0.045,
+      transparent: true,
+      opacity: 0.5,
+      blending: THREE.AdditiveBlending
+    });
+    const particleSystem = new THREE.Points(pGeo, pMat);
+    scene.add(particleSystem);
+
+    // --- Camera Orbit & Touch / Interaction Rig ---
+    const defaultDist = 11.0;
+    const defaultPitch = 0.24;
+    const defaultYaw = Math.PI * 0.5; // looking straight along hangar tunnel initially like reference
+
+    let spherical = {
+      radius: defaultDist,
+      theta: defaultYaw,
+      phi: Math.PI / 2 - defaultPitch
+    };
+
+    let targetCenter = new THREE.Vector3(0, 1.4, 0);
+    let isDragging = false;
+    let prevPointer = { x: 0, y: 0 };
+    let pinchDist = 0;
+    let autoRotate = true;
+    let lightBoost = false;
+
+    function updateCamera() {
+      spherical.phi = Math.max(0.1, Math.min(Math.PI / 2 - 0.02, spherical.phi));
+      spherical.radius = Math.max(3.5, Math.min(26, spherical.radius));
+
+      camera.position.x = targetCenter.x + spherical.radius * Math.sin(spherical.phi) * Math.sin(spherical.theta);
+      camera.position.y = targetCenter.y + spherical.radius * Math.cos(spherical.phi);
+      camera.position.z = targetCenter.z + spherical.radius * Math.sin(spherical.phi) * Math.cos(spherical.theta);
+      camera.lookAt(targetCenter);
+    }
+    updateCamera();
+
+    // Mouse & Touch Orbit Handlers
+    window.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('.controls')) return;
+      isDragging = true;
+      prevPointer = { x: e.clientX, y: e.clientY };
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!isDragging) return;
+      const dx = e.clientX - prevPointer.x;
+      const dy = e.clientY - prevPointer.y;
+      prevPointer = { x: e.clientX, y: e.clientY };
+
+      spherical.theta -= dx * 0.007;
+      spherical.phi -= dy * 0.007;
+      updateCamera();
+    });
+
+    window.addEventListener('pointerup', () => { isDragging = false; });
+    window.addEventListener('pointercancel', () => { isDragging = false; });
+
+    window.addEventListener('wheel', (e) => {
+      spherical.radius += e.deltaY * 0.012;
+      updateCamera();
+      e.preventDefault();
+    }, { passive: false });
+
+    // Touch Pinch Zoom
+    window.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 2) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        pinchDist = Math.hypot(dx, dy);
+      }
+    });
+
+    window.addEventListener('touchmove', (e) => {
+      if (e.touches.length === 2) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const dist = Math.hypot(dx, dy);
+        if (pinchDist > 0) {
+          const delta = (pinchDist - dist) * 0.035;
+          spherical.radius += delta;
+          updateCamera();
+        }
+        pinchDist = dist;
+      }
+    });
+
+    window.addEventListener('touchend', () => { pinchDist = 0; });
+
+    // --- UI Controls ---
+    const btnAnim = document.getElementById('btn-anim');
+    const btnStage = document.getElementById('btn-stage');
+    const btnReset = document.getElementById('btn-reset');
+
+    btnAnim.addEventListener('click', () => {
+      autoRotate = !autoRotate;
+      btnAnim.classList.toggle('active', autoRotate);
+    });
+
+    btnStage.addEventListener('click', () => {
+      lightBoost = !lightBoost;
+      btnStage.classList.toggle('active', lightBoost);
+      overheadSpot.intensity = lightBoost ? 2400 : 1200;
+      coneMat.opacity = lightBoost ? 0.28 : 0.16;
+      floorBounce.intensity = lightBoost ? 80 : 35;
+    });
+
+    btnReset.addEventListener('click', () => {
+      spherical.radius = defaultDist;
+      spherical.theta = defaultYaw;
+      spherical.phi = Math.PI / 2 - defaultPitch;
+      targetCenter.set(0, 1.4, 0);
+      updateCamera();
+    });
+
+    // Window Resize
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // --- Main Render / Animation Loop ---
+    let clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const delta = clock.getDelta();
+      const elapsed = clock.getElapsedTime();
+
+      // Precision Turntable slow test spin
+      workpiece.rotation.y += delta * 0.35;
+      platter.rotation.y += delta * 0.08;
+
+      // Camera auto-pan gentle float
+      if (autoRotate && !isDragging) {
+        spherical.theta += delta * 0.07;
+        spherical.phi = (Math.PI / 2 - defaultPitch) + Math.sin(elapsed * 0.5) * 0.04;
+        updateCamera();
+      }
+
+      // Subtle atmospheric dust float
+      const positions = particleSystem.geometry.attributes.position.array;
+      for (let i = 1; i < particleCount * 3; i += 3) {
+        positions[i] -= delta * 0.35;
+        if (positions[i] < 0.2) positions[i] = coneHeight - 0.1;
+      }
+      particleSystem.geometry.attributes.position.needsUpdate = true;
+
+      // Very light subtle lamp swaying
+      lampRig.rotation.z = Math.sin(elapsed * 0.8) * 0.003;
+      lampRig.rotation.x = Math.cos(elapsed * 0.6) * 0.003;
+
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
